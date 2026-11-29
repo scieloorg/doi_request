@@ -121,7 +121,7 @@ class PrepareDocumentTest(RelationTaskTestCase):
         self.assertEqual('test-batch-no-refs', deposit.doi_batch_id)
         self.assertEqual(
             deposit.doi_batch_id, get_doi_batch_id(xml_doc))
-        self.assertEqual(17, len(timestamp))
+        self.assertEqual(14, len(timestamp))
         self.assertTrue(timestamp.isdigit())
         self.assertNotEqual('20260908120001', timestamp)
 

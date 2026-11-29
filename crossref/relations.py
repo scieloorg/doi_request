@@ -137,9 +137,11 @@ def strip_relations(xml_doc, target_dois):
 def set_batch_head(xml_doc, moment):
     """Renova o ``timestamp`` para um novo depósito do mesmo DOI.
 
-    O ``doi_batch_id`` permanece o do XML. O Crossref ignora depósitos cujo
-    ``timestamp`` não seja maior que o do depósito anterior.
+    O ``doi_batch_id`` permanece o do XML. O valor tem 14 dígitos
+    (``YYYYMMDDhhmmss``), o mesmo formato das outras pipelines da SciELO.
+    O Crossref compara o ``timestamp`` como número e recusa um depósito
+    cujo valor não seja maior que o do depósito anterior.
     """
-    timestamp = moment.strftime('%Y%m%d%H%M%S%f')[:17]
+    timestamp = moment.strftime('%Y%m%d%H%M%S')
     xml_doc.find('.//' + _crossref_tag(xml_doc, 'timestamp')).text = timestamp
     return xml_doc

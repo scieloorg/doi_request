@@ -124,7 +124,7 @@ class BatchHeadTest(unittest.TestCase):
         xml_doc = relations.set_batch_head(load_xml_doc(), moment)
 
         self.assertEqual('test-batch-relations', get_doi_batch_id(xml_doc))
-        self.assertEqual('20261118173005123', xml_doc.findtext('.//cr:timestamp', namespaces=NS))
+        self.assertEqual('20261118173005', xml_doc.findtext('.//cr:timestamp', namespaces=NS))
         assert_valid(self, xml_doc)
 
 
