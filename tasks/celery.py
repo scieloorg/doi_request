@@ -45,6 +45,7 @@ from tasks.settings import (
 from tasks.xml import (
     get_doi_batch_id,
     parse_xml,
+    read_xml,
     serialize_xml,
     xml_is_valid_for_crossref,
 )
@@ -147,7 +148,7 @@ def submission_chain():
 
 @app.task(bind=True, max_retries=RELATIONS_MAX_RETRY,
           autoretry_for=(ServerError, CrossrefLookupError, requests.RequestException),
-          throws=(RelatedDocumentNotFound,))
+          throws=(ChainAborted, RelatedDocumentNotFound))
 @log_call
 def resolve_relations(self, code):
     """Decide se o depósito pode seguir para o Crossref e o que vai no primeiro envio.
@@ -156,8 +157,10 @@ def resolve_relations(self, code):
     Lê as relações por DOI de ``submission_xml`` e consulta o Crossref. Todo
     estado das relações fica em variáveis locais e é recalculado nos retries.
 
-    Há dois desfechos:
+    Há três desfechos:
 
+    - O XML está ausente ou não abre. O depósito fica ``error``, o motivo fica
+      no log e a cadeia encerra sem nova tentativa.
     - Algum alvo bloqueante ainda não está registrado (tradução, comentário,
       resposta, revisão, preprint ou errata). O depósito fica ``blocked``, os
       documentos principais sem depósito são enfileirados e esta tarefa tenta
@@ -179,24 +182,34 @@ def resolve_relations(self, code):
     with transactional_session() as session:
         deposit = session.query(Deposit).filter_by(code=code).first()
         collection = deposit.collection_acronym
-        xml_doc = parse_xml(deposit.submission_xml)
-        own_dois = set(relations.submission_dois(xml_doc))
-        found_relations = relations.extract_doi_relations(xml_doc)
-        log_found_relations(session, deposit, found_relations)
-        registered_targets = check_targets_in_crossref(
-            session, deposit, found_relations)
-
-        blocking_targets = unregistered_blocking_targets(
-            found_relations, own_dois, registered_targets)
-
-        if blocking_targets:
-            principals_to_enqueue, failure = block_deposit(
-                session, deposit, blocking_targets, articlemeta)
+        xml_doc, parse_error = read_xml(deposit.submission_xml or '')
+        if xml_doc is None:
+            now = datetime.now()
+            deposit.is_xml_valid = False
+            deposit.submission_status = 'error'
+            deposit.submission_updated_at = now
+            deposit.updated_at = now
+            log_title = 'XML is not well formed for document (%s)' % code
+            log_event(session, {'title': log_title, 'body': parse_error, 'type': 'submission', 'status': 'error', 'deposit_code': code})
+            failure = ChainAborted(log_title)
         else:
-            deferred_targets = unregistered_deferred_targets(
-                found_relations, registered_targets)
-            strip_deferred_relations(
-                session, deposit, xml_doc, deferred_targets)
+            own_dois = set(relations.submission_dois(xml_doc))
+            found_relations = relations.extract_doi_relations(xml_doc)
+            log_found_relations(session, deposit, found_relations)
+            registered_targets = check_targets_in_crossref(
+                session, deposit, found_relations)
+
+            blocking_targets = unregistered_blocking_targets(
+                found_relations, own_dois, registered_targets)
+
+            if blocking_targets:
+                principals_to_enqueue, failure = block_deposit(
+                    session, deposit, blocking_targets, articlemeta)
+            else:
+                deferred_targets = unregistered_deferred_targets(
+                    found_relations, registered_targets)
+                strip_deferred_relations(
+                    session, deposit, xml_doc, deferred_targets)
 
     if failure is not None:
         raise failure

@@ -141,6 +141,23 @@ class ResolveRelationsTest(RelationTaskTestCase):
         self.enqueue_principal = enqueue.start()
         self.addCleanup(enqueue.stop)
 
+    def test_malformed_or_missing_xml_marks_deposit_as_error(self):
+        add_deposit('scl_S1', '10.1590/original', '<doi_batch>')
+        add_deposit('scl_S2', '10.1590/original', None)
+
+        for code in ('scl_S1', 'scl_S2'):
+            with self.assertRaises(celery.ChainAborted):
+                celery.resolve_relations(code)
+
+            deposit = get_deposit(code)
+            self.assertEqual('error', deposit.submission_status)
+            self.assertFalse(deposit.is_xml_valid)
+            self.assertIn(
+                'XML is not well formed for document (%s)' % code,
+                event_titles(code))
+
+        self.is_doi_registered.assert_not_called()
+
     def test_strips_only_unregistered_deferred_relations(self):
         registered = {'10.1590/commented', '10.1590/corrected-article'}
         self.is_doi_registered.side_effect = lambda doi: doi in registered
