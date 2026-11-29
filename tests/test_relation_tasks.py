@@ -14,7 +14,7 @@ from tasks import celery
 from tasks.expenses import register_expenses
 from tasks.feedback import batch_feedback
 from tasks.settings import CROSSREF_SCHEMA_NAMESPACE
-from tasks.xml import get_doi_batch_id, serialize_xml
+from tasks.xml import get_doi_batch_id, serialize_xml, setup_depositor
 
 
 FIXTURES_DIR = os.path.join(os.path.dirname(__file__), 'fixtures')
@@ -345,6 +345,27 @@ class FinalizeRelationsTest(RelationTaskTestCase):
         deposit = get_deposit('scl_S1')
         self.assertEqual(before, deposit.submission_xml)
         self.assertEqual('success', deposit.feedback_status)
+        self.chain.assert_not_called()
+
+    def test_rewritten_source_doi_is_not_treated_as_removed_relations(self):
+        original = load_fixture('crossref_5_5_with_relations.xml')
+        submitted_doc = etree.parse(BytesIO(original.encode('utf-8')))
+        setup_depositor(
+            submitted_doc, '10.1590/Original',
+            depositor_name='Test Depositor',
+            depositor_email='depositor@example.org')
+        submitted_xml = serialize_xml(submitted_doc)
+        add_deposit(
+            'scl_S1', '10.1590/Original', submitted_xml,
+            feedback_status='success', doi_batch_id='initial-batch')
+        self.articlemeta.document.return_value = original
+
+        self.assertEqual('scl_S1', celery.finalize_relations('scl_S1'))
+
+        deposit = get_deposit('scl_S1')
+        self.assertEqual('success', deposit.feedback_status)
+        self.assertEqual(submitted_xml, deposit.submission_xml)
+        self.is_doi_registered.assert_not_called()
         self.chain.assert_not_called()
 
     def test_skips_final_deposit_when_first_xml_kept_every_relation(self):

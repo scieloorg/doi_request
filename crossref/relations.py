@@ -28,6 +28,16 @@ Relation = namedtuple(
     'Relation', 'source_doi target_doi element relationship_type')
 
 
+def relation_key(relation):
+    """Identidade da relação sem o DOI de origem.
+
+    No XML enviado, ``setup_depositor`` grava o DOI do depósito no lugar do
+    DOI que veio no XML do ArticleMeta. Os dois textos podem diferir. A
+    comparação de relações usa o alvo, o elemento e o tipo.
+    """
+    return (relation.target_doi, relation.element, relation.relationship_type)
+
+
 def _crossref_namespace(xml_doc):
     return etree.QName(xml_doc.getroot()).namespace
 

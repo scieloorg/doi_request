@@ -486,7 +486,8 @@ def finalize_relations(self, code):
 
     O XML original vem novamente do ArticleMeta. A diferença para o XML já
     submetido e a disponibilidade dos alvos no Crossref são recalculadas sem
-    tabela ou coluna adicional.
+    tabela ou coluna adicional. O DOI de origem fica de fora: no XML enviado
+    ele é o DOI do depósito.
     """
     articlemeta = ThriftClient(domain=ARTICLEMETA_THRIFTSERVER)
     retry_targets = []
@@ -504,9 +505,14 @@ def finalize_relations(self, code):
                 'Crossref XML not found in ArticleMeta for (%s)' % deposit.code)
         original_doc = parse_xml(xml)
         submitted_doc = parse_xml(deposit.submission_xml)
-        original_relations = set(relations.extract_doi_relations(original_doc))
-        submitted_relations = set(relations.extract_doi_relations(submitted_doc))
-        removed_relations = original_relations - submitted_relations
+        submitted_keys = set(
+            relations.relation_key(relation)
+            for relation in relations.extract_doi_relations(submitted_doc))
+        removed_relations = [
+            relation
+            for relation in relations.extract_doi_relations(original_doc)
+            if relations.relation_key(relation) not in submitted_keys
+        ]
 
         if not removed_relations:
             return code
