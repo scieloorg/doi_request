@@ -42,7 +42,12 @@ from tasks.settings import (
     REQUEST_DOI_MAX_RETRY,
     crossref_client,
 )
-from tasks.xml import get_doi_batch_id, parse_xml, serialize_xml, xml_is_valid
+from tasks.xml import (
+    get_doi_batch_id,
+    parse_xml,
+    serialize_xml,
+    xml_is_valid_for_crossref,
+)
 
 
 logger = get_task_logger(__name__)
@@ -217,7 +222,7 @@ def prepare_document(self, code):
     with transactional_session() as session:
         deposit = session.query(Deposit).filter_by(code=code).first()
 
-        is_valid, parsed_xml, exc = xml_is_valid(
+        is_valid, parsed_xml, exc = xml_is_valid_for_crossref(
             deposit.submission_xml, deposit.doi
         )
         if parsed_xml is not None:
@@ -255,7 +260,7 @@ def prepare_document(self, code):
             logger.debug(log_title)
             log_event(session, {'title': log_title, 'type': 'submission', 'status': 'info', 'deposit_code': code})
 
-            is_valid, parsed_xml, exc = xml_is_valid(
+            is_valid, parsed_xml, exc = xml_is_valid_for_crossref(
                 deposit.submission_xml, deposit.doi, only_front=True
             )
             if parsed_xml is not None:
