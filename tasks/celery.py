@@ -47,7 +47,7 @@ from tasks.xml import (
     parse_xml,
     read_xml,
     serialize_xml,
-    xml_is_valid_for_crossref,
+    xml_is_valid,
 )
 
 
@@ -235,7 +235,7 @@ def prepare_document(self, code):
     with transactional_session() as session:
         deposit = session.query(Deposit).filter_by(code=code).first()
 
-        is_valid, parsed_xml, exc = xml_is_valid_for_crossref(
+        is_valid, parsed_xml, exc = xml_is_valid(
             deposit.submission_xml, deposit.doi
         )
         if parsed_xml is not None:
@@ -273,7 +273,7 @@ def prepare_document(self, code):
             logger.debug(log_title)
             log_event(session, {'title': log_title, 'type': 'submission', 'status': 'info', 'deposit_code': code})
 
-            is_valid, parsed_xml, exc = xml_is_valid_for_crossref(
+            is_valid, parsed_xml, exc = xml_is_valid(
                 deposit.submission_xml, deposit.doi, only_front=True
             )
             if parsed_xml is not None:

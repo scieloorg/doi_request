@@ -124,31 +124,6 @@ def schema_error(xml_doc):
     return error_message
 
 
-def xml_is_valid_for_crossref(xml, doi, only_front=False,
-                 depositor_name=None, depositor_email=None):
-    """Prepara o lote e devolve ``(válido, documento, erro)``."""
-    xml_doc, error = read_xml(xml)
-    if xml_doc is None:
-        return False, None, error
-
-    try:
-        setup_depositor(
-            xml_doc,
-            doi,
-            depositor_name=depositor_name,
-            depositor_email=depositor_email,
-        )
-    except ValueError as exc:
-        logger.error(str(exc))
-        return False, xml_doc, str(exc)
-
-    if only_front:
-        strip_citation_list(xml_doc)
-
-    error = schema_error(xml_doc)
-    return (not error), xml_doc, error
-
-
 def xml_is_valid(xml, doi, only_front=False, schema=None,
                  depositor_name=None, depositor_email=None):
     if isinstance(xml, str):
