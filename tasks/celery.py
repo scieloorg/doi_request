@@ -349,7 +349,7 @@ def register_doi(self, code):
                 logger.error(log_title)
                 now = datetime.now()
                 deposit.submission_log = log_title
-                deposit.submission_status = 'error'
+                deposit.submission_status = 'waiting'
                 deposit.submission_updated_at = now
                 deposit.updated_at = now
 
