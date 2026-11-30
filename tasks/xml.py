@@ -98,32 +98,6 @@ def read_xml(xml):
     return xml_doc, ''
 
 
-def strip_citation_list(xml_doc):
-    """Remove as referências bibliográficas do lote."""
-    citation_list = xml_doc.find('.//' + _crossref_tag('citation_list'))
-    if citation_list is not None:
-        citation_list.getparent().remove(citation_list)
-    return xml_doc
-
-
-def schema_error(xml_doc):
-    """Devolve ``''`` quando o XML obedece ao schema Crossref."""
-    xml_text = etree.tostring(xml_doc, pretty_print=True).decode('utf-8')
-    try:
-        errors = list(PARSED_SCHEMA.iter_errors(xml_text))
-    except Exception as exc:
-        logger.error('Crossref XML is invalid: %s', exc)
-        return str(exc)
-
-    if not errors:
-        logger.debug('XML is valid')
-        return ''
-
-    error_message = '\n'.join(str(error) for error in errors)
-    logger.error('Crossref XML is invalid: %s', error_message)
-    return error_message
-
-
 def xml_is_valid(xml, doi, only_front=False, schema=None,
                  depositor_name=None, depositor_email=None):
     if isinstance(xml, str):

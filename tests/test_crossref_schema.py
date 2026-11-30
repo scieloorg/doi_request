@@ -6,10 +6,7 @@ from tasks.xml import (
     PARSED_SCHEMA,
     _crossref_tag,
     get_doi_batch_id,
-    read_xml,
-    schema_error,
-    setup_depositor,
-    strip_citation_list,
+    xml_is_valid,
 )
 
 
@@ -25,13 +22,13 @@ def load_fixture(name):
 
 
 def validate(xml, only_front=False):
-    xml_doc, error = read_xml(xml)
-    if xml_doc is None:
-        return False, None, error
-    if only_front:
-        strip_citation_list(xml_doc)
-    error = schema_error(xml_doc)
-    return (not error), xml_doc, error
+    return xml_is_valid(
+        xml,
+        TEST_DOI,
+        only_front=only_front,
+        depositor_name=TEST_DEPOSITOR_NAME,
+        depositor_email=TEST_DEPOSITOR_EMAIL
+    )
 
 
 class CrossrefSchemaTest(unittest.TestCase):
@@ -59,16 +56,11 @@ class CrossrefSchemaTest(unittest.TestCase):
         self.assertIsNotNone(xml_doc)
 
     def test_sets_depositor_doi_and_batch_id(self):
-        xml_doc, error = read_xml(
+        is_valid, xml_doc, error = validate(
             load_fixture('crossref_5_5_without_references.xml')
         )
-        self.assertFalse(error)
-        setup_depositor(
-            xml_doc, TEST_DOI,
-            depositor_name=TEST_DEPOSITOR_NAME,
-            depositor_email=TEST_DEPOSITOR_EMAIL)
-        schema_message = schema_error(xml_doc)
-        self.assertFalse(schema_message, schema_message)
+
+        self.assertTrue(is_valid, error)
         self.assertEqual(
             TEST_DEPOSITOR_NAME,
             xml_doc.find(
@@ -125,7 +117,7 @@ class CrossrefSchemaTest(unittest.TestCase):
 
         self.assertFalse(is_valid)
         self.assertIsNotNone(xml_doc)
-        self.assertIn('http://www.crossref.org/schema/4.4.0', error)
+        self.assertIn('Required Crossref 5.5.0 element not found', error)
 
     def test_rejects_crossref_4_4_version(self):
         xml = load_fixture('crossref_5_5_without_references.xml')

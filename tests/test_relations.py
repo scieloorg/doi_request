@@ -6,7 +6,7 @@ from io import BytesIO
 from lxml import etree
 
 from crossref import relations
-from tasks.xml import get_doi_batch_id, read_xml, schema_error, serialize_xml
+from tasks.xml import get_doi_batch_id, serialize_xml, xml_is_valid
 
 
 FIXTURES_DIR = os.path.join(os.path.dirname(__file__), 'fixtures')
@@ -24,10 +24,11 @@ def load_xml_doc():
 
 
 def assert_valid(test_case, xml_doc):
-    parsed, error = read_xml(serialize_xml(xml_doc))
-    test_case.assertIsNotNone(parsed, error)
-    error = schema_error(parsed)
-    test_case.assertFalse(error, error)
+    is_valid, _, error = xml_is_valid(
+        serialize_xml(xml_doc), '10.1590/original',
+        depositor_name='Test Depositor',
+        depositor_email='depositor@example.org')
+    test_case.assertTrue(is_valid, error)
 
 
 def target_dois(xml_doc):
