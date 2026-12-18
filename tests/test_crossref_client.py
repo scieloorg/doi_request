@@ -42,22 +42,22 @@ class CustomEndpointsTest(unittest.TestCase):
     def setUp(self):
         self.client = CrossrefClient(
             '10.1590', 'user', 'password',
-            deposit_url='http://crossref_mock:8000/',
-            api_url='http://crossref_mock:8000')
+            deposit_url='http://deposit.example:8000/',
+            api_url='http://deposit.example:8000')
 
     @mock.patch('crossref.client.requests.post')
     def test_register_doi(self, post):
         self.client.register_doi('scl_S0001', '<doi_batch/>')
 
         self.assertEqual(
-            'http://crossref_mock:8000/servlet/deposit', post.call_args[0][0])
+            'http://deposit.example:8000/servlet/deposit', post.call_args[0][0])
 
     @mock.patch('crossref.client.requests.get')
     def test_request_doi_status(self, get):
         self.client.request_doi_status_by_batch_id('batch-1')
 
         self.assertEqual(
-            'http://crossref_mock:8000/servlet/submissionDownload',
+            'http://deposit.example:8000/servlet/submissionDownload',
             get.call_args[0][0])
 
     @mock.patch('crossref.client.requests.get')
@@ -67,7 +67,7 @@ class CustomEndpointsTest(unittest.TestCase):
         self.client.is_doi_registered('10.1590/x')
 
         get.assert_called_once_with(
-            'http://crossref_mock:8000/works/10.1590/x/agency', params=None, timeout=10)
+            'http://deposit.example:8000/works/10.1590/x/agency', params=None, timeout=10)
 
 
 if __name__ == '__main__':
