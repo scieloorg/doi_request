@@ -6,11 +6,12 @@ from celery import Task, chain
 from celery.utils.log import get_task_logger
 from lxml import etree
 import requests
-from articlemeta.client import ThriftClient, ServerError
+from articlemeta.client import ServerError
 from crossref import relations
 from crossref.client import CrossrefLookupError
 from doi_request.models.depositor import Deposit
 from doi_request.models import transactional_session
+from tasks.dispatch import articlemeta_client
 from tasks.dispatch import registry_dispatcher_document as enqueue_document
 from tasks.exceptions import (
     ChainAborted,
@@ -30,7 +31,6 @@ from tasks.relations import (
     unregistered_deferred_targets,
 )
 from tasks.settings import (
-    ARTICLEMETA_THRIFTSERVER,
     CROSSREF_PREFIX,
     REGISTER_DOI_DELAY_RETRY,
     REGISTER_DOI_DELAY_RETRY_TD,
@@ -96,7 +96,7 @@ def triage_deposit(self, code):
         autoretry_for=(ServerError,), retry_backoff=True)
 @log_call
 def load_xml_from_articlemeta(self, code):
-    articlemeta = ThriftClient(domain=ARTICLEMETA_THRIFTSERVER)
+    articlemeta = articlemeta_client()
 
     exc_log_title = ''
 
@@ -108,8 +108,7 @@ def load_xml_from_articlemeta(self, code):
 
         try:
             xml = articlemeta.document(
-                deposit.pid, deposit.collection_acronym, fmt='xmlcrossref'
-            )
+                deposit.pid, deposit.collection_acronym, fmt='xmlcrossref')
         except Exception as exc:
             logger.info('could not fetch Crossref XML for "%s": %s', code, str(exc))
             logger.exception(exc)
@@ -175,7 +174,7 @@ def resolve_relations(self, code):
 
     Reprocessar não depende de estado persistido fora das colunas históricas.
     """
-    articlemeta = ThriftClient(domain=ARTICLEMETA_THRIFTSERVER)
+    articlemeta = articlemeta_client()
     principals_to_enqueue = []
     failure = None
 
@@ -502,7 +501,7 @@ def finalize_relations(self, code):
     tabela ou coluna adicional. O DOI de origem fica de fora: no XML enviado
     ele é o DOI do depósito.
     """
-    articlemeta = ThriftClient(domain=ARTICLEMETA_THRIFTSERVER)
+    articlemeta = articlemeta_client()
     retry_targets = []
     prepared = False
 

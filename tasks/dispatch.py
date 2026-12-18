@@ -16,9 +16,13 @@ from tasks.settings import (
 logger = logging.getLogger(__name__)
 
 
+def articlemeta_client():
+    return ThriftClient(domain=ARTICLEMETA_THRIFTSERVER)
+
+
 def registry_dispatcher_document(code, collection, skip_deposited):
     """Lê o documento no ArticleMeta, grava o depósito e inicia a cadeia."""
-    articlemeta = ThriftClient(domain=ARTICLEMETA_THRIFTSERVER)
+    articlemeta = articlemeta_client()
     document = articlemeta.document(code, collection)
 
     code = '_'.join([document.collection_acronym, document.publisher_id])

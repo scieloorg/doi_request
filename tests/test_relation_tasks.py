@@ -91,7 +91,7 @@ class LoadXmlFromArticlemetaTest(RelationTaskTestCase):
         xml = load_fixture('crossref_5_5_without_references.xml')
         add_deposit('scl_S1', '10.1590/original', xml)
 
-        with mock.patch.object(celery, 'ThriftClient') as thrift:
+        with mock.patch.object(celery, 'articlemeta_client') as thrift:
             thrift.return_value.document.return_value = xml
             self.assertEqual(
                 'scl_S1', celery.load_xml_from_articlemeta('scl_S1'))
@@ -133,7 +133,7 @@ class ResolveRelationsTest(RelationTaskTestCase):
         lookup = mock.patch.object(celery.crossref_client, 'is_doi_registered')
         self.is_doi_registered = lookup.start()
         self.addCleanup(lookup.stop)
-        thrift = mock.patch.object(celery, 'ThriftClient')
+        thrift = mock.patch.object(celery, 'articlemeta_client')
         self.articlemeta = thrift.start().return_value
         self.addCleanup(thrift.stop)
         enqueue = mock.patch.object(
@@ -316,7 +316,7 @@ class FinalizeRelationsTest(RelationTaskTestCase):
 
     def setUp(self):
         super(FinalizeRelationsTest, self).setUp()
-        thrift = mock.patch.object(celery, 'ThriftClient')
+        thrift = mock.patch.object(celery, 'articlemeta_client')
         self.articlemeta = thrift.start().return_value
         self.addCleanup(thrift.stop)
         lookup = mock.patch.object(celery.crossref_client, 'is_doi_registered')
