@@ -134,6 +134,12 @@ def strip_relations(xml_doc, target_dois):
     return removed
 
 
+def set_doi_batch_id(xml_doc, batch_id):
+    """Grava um ``doi_batch_id`` novo para um segundo envio do mesmo XML."""
+    xml_doc.find('.//' + _crossref_tag(xml_doc, 'doi_batch_id')).text = batch_id
+    return xml_doc
+
+
 def set_batch_head(xml_doc, moment):
     """Renova o ``timestamp`` para um novo depósito do mesmo DOI.
 

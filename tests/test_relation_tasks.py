@@ -344,12 +344,55 @@ class FinalizeRelationsTest(RelationTaskTestCase):
         self.assertEqual('scl_S1', celery.finalize_relations('scl_S1'))
 
         deposit = get_deposit('scl_S1')
+        xml_doc = etree.parse(BytesIO(deposit.submission_xml.encode('utf-8')))
         self.assertEqual('waiting', deposit.feedback_status)
         self.assertEqual('waiting', deposit.submission_status)
-        self.assertEqual('initial-batch', deposit.doi_batch_id)
+        self.assertNotEqual('initial-batch', deposit.doi_batch_id)
+        self.assertEqual(deposit.doi_batch_id, get_doi_batch_id(xml_doc))
         self.assertEqual(5, len(extracted_relations(deposit.submission_xml)))
         self.chain.assert_called_once()
         self.chain.return_value.delay.assert_called_once_with('scl_S1')
+
+    def test_final_submission_is_not_closed_by_the_first_batch_result(self):
+        self._add_initial_success()
+        self.is_doi_registered.return_value = True
+        celery.finalize_relations('scl_S1')
+
+        first_result = (
+            '<doi_batch_diagnostic status="completed">'
+            '<submission_id>1</submission_id>'
+            '<batch_id>initial-batch</batch_id>'
+            '<record_diagnostic status="Success">'
+            '<doi>10.1590/original</doi>'
+            '<msg>Successfully added</msg>'
+            '</record_diagnostic>'
+            '</doi_batch_diagnostic>'
+        )
+        def status_for(doi_batch_id, data_type='result'):
+            if doi_batch_id == 'initial-batch':
+                return mock.Mock(status_code=200, text=first_result)
+            return mock.Mock(
+                status_code=200,
+                text='<doi_batch_diagnostic status="unknown_submission"/>')
+
+        status = mock.patch.object(
+            celery.crossref_client, 'request_doi_status_by_batch_id',
+            side_effect=status_for)
+        status.start()
+        self.addCleanup(status.stop)
+        again = mock.patch.object(celery.finalize_relations, 'apply_async')
+        again.start()
+        self.addCleanup(again.stop)
+
+        with self.assertRaises(celery.UnkownSubmission):
+            celery.request_doi_status('scl_S1')
+
+        deposit = get_deposit('scl_S1')
+        self.assertNotEqual('initial-batch', deposit.doi_batch_id)
+        self.assertEqual('waiting', deposit.feedback_status)
+        self.assertIn(
+            'Crossref has received the request, waiting Crossref to process it (%s)' % deposit.doi_batch_id,
+            event_titles('scl_S1'))
 
     def test_retries_without_changing_xml_while_target_is_pending(self):
         self._add_initial_success()

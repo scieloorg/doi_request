@@ -1,5 +1,6 @@
 from io import BytesIO
 from datetime import datetime
+from uuid import uuid4
 
 from celery import Celery
 from celery import Task, chain
@@ -496,9 +497,10 @@ def request_doi_status(self, code):
 def finalize_relations(self, code):
     """Reavalia relações adiadas e prepara, uma única vez, o XML final.
 
-    O XML original vem novamente do ArticleMeta. A diferença para o XML já
-    submetido e a disponibilidade dos alvos no Crossref são recalculadas sem
-    tabela ou coluna adicional. O DOI de origem fica de fora: no XML enviado
+    Todo depósito com feedback ``success`` busca de novo o XML no ArticleMeta.
+    As relações retiradas só aparecem na comparação com o XML já enviado, então
+    a busca acontece mesmo quando não há nada para reenviar. Sem relação
+    retirada, a tarefa retorna. O DOI de origem fica de fora: no XML enviado
     ele é o DOI do depósito.
     """
     articlemeta = articlemeta_client()
@@ -537,6 +539,8 @@ def finalize_relations(self, code):
 
         if not retry_targets:
             previous_batch_id = deposit.doi_batch_id
+            final_batch_id = uuid4().hex
+            relations.set_doi_batch_id(original_doc, final_batch_id)
             now = datetime.now()
             updated = session.query(Deposit).filter_by(
                 code=code,
@@ -544,6 +548,7 @@ def finalize_relations(self, code):
                 doi_batch_id=previous_batch_id,
             ).update({
                 'submission_xml': serialize_xml(original_doc),
+                'doi_batch_id': final_batch_id,
                 'submission_status': 'waiting',
                 'submission_updated_at': now,
                 'feedback_status': 'waiting',
