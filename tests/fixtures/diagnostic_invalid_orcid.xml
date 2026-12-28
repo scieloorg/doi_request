@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<doi_batch_diagnostic status="completed" sp="ip-10-4-0-83.ec2.internal">
+   <submission_id>1782523710</submission_id>
+   <batch_id>7777541b784e4a00a21310997db5484f</batch_id>
+   <record_diagnostic status="Failure" msg_id="45">
+      <doi>DOI not found</doi>
+      <msg>Error in Journal Article (Author ORCID): ORCID "http://orcid.org/0000-0002-8747-4185" has invalid checksum</msg>
+   </record_diagnostic>
+   <record_diagnostic status="Failure" msg_id="45">
+      <doi>DOI not found</doi>
+      <msg>Error in Journal Article (Author ORCID): ORCID "http://orcid.org/0000-0002-8747-4185" has invalid checksum</msg>
+   </record_diagnostic>
+   <record_diagnostic status="Failure" msg_id="2">
+      <doi />
+      <msg>Submission 1,782,523,710 has no DOI records</msg>
+   </record_diagnostic>
+   <batch_data>
+      <record_count>3</record_count>
+      <success_count>0</success_count>
+      <warning_count>0</warning_count>
+      <failure_count>3</failure_count>
+   </batch_data>
+</doi_batch_diagnostic>

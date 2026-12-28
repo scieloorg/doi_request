@@ -1,7 +1,11 @@
 from datetime import datetime
-from doi_request.models import Base
+
+from lxml import etree
 from sqlalchemy import func, ForeignKey, Column, Unicode, Integer, String, Boolean, Text, DateTime, Float
 from sqlalchemy.orm import relationship
+
+from crossref.diagnostic import batch_status, describe_records
+from doi_request.models import Base
 
 
 class Deposit(Base):
@@ -49,6 +53,38 @@ class Deposit(Base):
             return True
         else:
             return False
+
+    def mark_feedback_waiting(self, session, title, body, event_status):
+        """Mantém o depósito em ``waiting`` e registra o motivo."""
+        now = datetime.now()
+        self.feedback_status = 'waiting'
+        self.feedback_updated_at = now
+        self.updated_at = now
+        session.add(LogEvent(
+            title=title,
+            body=body,
+            type='feedback',
+            status=event_status,
+            deposit_code=self.code,
+        ))
+
+    def save_feedback(self, session, diagnostic, records):
+        """Grava no depósito o resultado final do lote."""
+        status = batch_status(records)
+        log_title = 'Crossref final status for (%s) is (%s)' % (
+            self.doi_batch_id, status)
+        now = datetime.now()
+        self.feedback_status = status
+        self.feedback_xml = etree.tostring(diagnostic).decode('utf-8')
+        self.feedback_updated_at = now
+        self.updated_at = now
+        session.add(LogEvent(
+            title=log_title,
+            body=describe_records(records),
+            type='feedback',
+            status=status,
+            deposit_code=self.code,
+        ))
 
 
 class LogEvent(Base):

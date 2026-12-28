@@ -1,3 +1,27 @@
+import requests
+
+from crossref.diagnostic import parse_diagnostic
+from tasks.exceptions import ComunicationError, RequestError
+from tasks.settings import crossref_client
+
+
+def fetch_diagnostic(deposit):
+    """Consulta o Crossref e devolve o diagnóstico do último envio.
+
+    A mensagem original da falha de rede contém a URL com usuário e senha.
+    Só o tipo do erro segue adiante, e ``from None`` a tira do traceback.
+    """
+    try:
+        result = crossref_client.request_doi_status(deposit.doi_batch_id)
+    except requests.RequestException as exc:
+        raise ComunicationError(type(exc).__name__) from None
+
+    if result.status_code != 200:
+        raise RequestError('HTTP status code %d' % result.status_code)
+
+    return parse_diagnostic(result.content)
+
+
 def pagination_ruler(limit, total, offset):
     """
     This function returns a list of pagination links according to the given

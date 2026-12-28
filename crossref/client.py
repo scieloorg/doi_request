@@ -16,6 +16,15 @@ class CrossrefLookupError(Exception):
                 status_code, doi))
 
 
+def submission_file_name(doi_batch_id):
+    """Nome do arquivo de um envio, usado para enviar e para consultar.
+
+    Com nomes repetidos, o Crossref devolve só o primeiro envio. O
+    ``doi_batch_id`` muda a cada envio e mantém o nome único.
+    """
+    return '%s.xml' % doi_batch_id
+
+
 class CrossrefClient(object):
 
     def __init__(self, prefix, api_user, api_key, deposit_url, api_url):
@@ -116,6 +125,15 @@ class CrossrefClient(object):
         result = self._do_http_request('get', endpoint, data=params, timeout=10)
 
         return result
+
+    def request_doi_status(self, doi_batch_id):
+        """
+        This method retrieves the XML diagnostic of a submission.
+
+        doi_batch_id: The same value given to register_doi.
+        """
+        return self.request_doi_status_by_filename(
+            submission_file_name(doi_batch_id))
 
     def is_doi_registered(self, doi):
         """

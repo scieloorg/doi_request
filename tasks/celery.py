@@ -1,17 +1,20 @@
-from io import BytesIO
 from datetime import datetime
 from uuid import uuid4
 
 from celery import Celery
 from celery import Task, chain
 from celery.utils.log import get_task_logger
-from lxml import etree
 import requests
 from articlemeta.client import ServerError
 from crossref import relations
 from crossref.client import CrossrefLookupError
+from crossref.diagnostic import (
+    diagnostic_records,
+    has_added_doi,
+)
 from doi_request.models.depositor import Deposit
 from doi_request.models import transactional_session
+from doi_request.utils import fetch_diagnostic
 from tasks.dispatch import articlemeta_client
 from tasks.dispatch import registry_dispatcher_document as enqueue_document
 from tasks.exceptions import (
@@ -22,7 +25,6 @@ from tasks.exceptions import (
     UnkownSubmission,
 )
 from tasks.expenses import register_expenses
-from tasks.feedback import batch_feedback
 from tasks.logging import log_call, log_event, log_found_relations, log_relation_event
 from tasks.relations import (
     block_deposit,
@@ -39,7 +41,6 @@ from tasks.settings import (
     RELATIONS_DELAY_RETRY,
     RELATIONS_MAX_RETRY,
     REQUEST_DOI_DELAY_RETRY,
-    REQUEST_DOI_DELAY_RETRY_TD,
     REQUEST_DOI_MAX_RETRY,
     crossref_client,
 )
@@ -319,7 +320,8 @@ def register_doi(self, code):
         log_event(session, {'title': log_title, 'type': 'submission', 'status': 'info', 'deposit_code': code})
 
         try:
-            result = crossref_client.register_doi(code, deposit.submission_xml)
+            result = crossref_client.register_doi(
+                deposit.doi_batch_id, deposit.submission_xml)
         except Exception as exc:
             log_title = (
                 'Could not send DOI %s to Crossref API; retrying at %s '
@@ -408,83 +410,40 @@ class CallbackTask(Task):
 @app.task(base=CallbackTask, bind=True, default_retry_delay=REQUEST_DOI_DELAY_RETRY, max_retries=REQUEST_DOI_MAX_RETRY)
 @log_call
 def request_doi_status(self, code):
-    exc_class, exc_log_title = (None, '')
+    """Consulta o resultado do envio até o Crossref terminar de processá-lo."""
+    retry_reason = None
     registered = False
 
     with transactional_session() as session:
         deposit = session.query(Deposit).filter_by(code=code).first()
 
-        log_title = 'Checking DOI registering Status for (%s)' % deposit.doi_batch_id
-        now = datetime.now()
-        deposit.feedback_status = 'waiting'
-        deposit.feedback_updated_at = now
-        deposit.updated_at = now
-
-        log_event(session, {'title': log_title, 'type': 'feedback', 'status': 'info', 'deposit_code': code})
-
         try:
-            result = crossref_client.request_doi_status_by_batch_id(deposit.doi_batch_id)
-        except Exception as exc:
-            log_title = 'Fail to Connect to Crossref API, retrying to check submission status at (%s) for (%s)' % (
-                datetime.now()+REQUEST_DOI_DELAY_RETRY_TD, deposit.doi_batch_id
-            )
-            logger.error(log_title)
-            now = datetime.now()
-            deposit.feedback_status = 'waiting'
-            deposit.feedback_updated_at = now
-            deposit.updated_at = now
-
-            log_event(session, {'title': log_title, 'body': str(exc), 'type': 'feedback', 'status': 'error', 'deposit_code': code})
-            exc_class, exc_log_title = (ComunicationError, log_title)
-
+            diagnostic = fetch_diagnostic(deposit)
+        except ComunicationError as exc:
+            log_title = 'Fail to check submission status in Crossref, it will be retried (%s)' % deposit.doi_batch_id
+            logger.error('%s: %s', log_title, exc)
+            deposit.mark_feedback_waiting(
+                session, log_title, str(exc), 'error')
+            retry_reason = exc
         else:
-            deposit.feedback_request_status_code = result.status_code
-            xml = BytesIO(result.text.encode('utf-8'))
-            xml_doc = etree.parse(xml)
-            doi_batch_status = xml_doc.find('.').get('status')
-
-            if result.status_code != 200:
-                now = datetime.now()
-                log_title = 'Fail to Connect to Crossref API, retrying to check submission status at (%s) (%s)' % (
-                    now+REQUEST_DOI_DELAY_RETRY_TD, deposit.doi_batch_id
-                )
-                deposit.feedback_status = 'waiting'
-                deposit.feedback_updated_at = now
-                deposit.updated_at = now
-
-                log_event(session, {'title': log_title, 'body': 'HTTP status code %d' % result.status_code, 'type': 'feedback', 'status': 'error', 'deposit_code': code})
-                exc_class, exc_log_title = (RequestError, log_title)
-
-            elif doi_batch_status != 'completed':
-                log_title = 'Crossref has received the request, waiting Crossref to process it (%s)' % deposit.doi_batch_id
-                logger.error(log_title)
-                now = datetime.now()
-                deposit.feedback_status = 'waiting'
-                deposit.feedback_updated_at = now
-                deposit.updated_at = now
-
-                log_event(session, {'title': log_title, 'body': doi_batch_status or '', 'type': 'feedback', 'status': 'info', 'deposit_code': code})
-                exc_class, exc_log_title = (UnkownSubmission, log_title)
-
-            else:
-                feedback_status, feedback_body = batch_feedback(xml_doc)
-                log_title = 'Crossref final status for (%s) is (%s)' % (deposit.doi_batch_id, feedback_status)
-                logger.info(log_title)
-                now = datetime.now()
-                deposit.feedback_status = feedback_status
-                deposit.feedback_xml = etree.tostring(xml_doc).decode('utf-8')
-                deposit.updated_at = now
-                deposit.feedback_updated_at = now
-
-                log_event(session, {'title': log_title, 'body': feedback_body, 'type': 'feedback', 'status': feedback_status, 'deposit_code': code})
-
-                if feedback_status == 'success' and 'added' in feedback_body.lower():
+            if diagnostic.get('status') == 'completed':
+                records = diagnostic_records(diagnostic)
+                deposit.save_feedback(session, diagnostic, records)
+                logger.info(
+                    'Crossref final status for (%s) is (%s)',
+                    deposit.doi_batch_id, deposit.feedback_status)
+                registered = deposit.feedback_status == 'success'
+                if registered and has_added_doi(records):
                     register_expenses(session, deposit)
+            else:
+                log_title = 'Crossref has received the request, waiting Crossref to process it (%s)' % deposit.doi_batch_id
+                logger.info(log_title)
+                deposit.mark_feedback_waiting(
+                    session, log_title, diagnostic.get('status'), 'info')
+                retry_reason = UnkownSubmission(log_title)
 
-                registered = feedback_status == 'success'
-
-    if exc_class:
-        raise self.retry(exc=exc_class(exc_log_title))
+    if retry_reason:
+        raise self.retry(exc=retry_reason)
 
     if registered:
         finalize_relations.apply_async(args=[code], queue='dispatcher')
