@@ -5,6 +5,7 @@ from io import BytesIO
 from unittest import mock
 
 from lxml import etree
+import requests
 
 from crossref import relations
 from crossref.client import CrossrefLookupError
@@ -12,7 +13,6 @@ from doi_request.models import Base, PlainSession, transactional_session
 from doi_request.models.depositor import Deposit, Expenses, LogEvent
 from tasks import celery
 from tasks.expenses import register_expenses
-from tasks.feedback import batch_feedback
 from tasks.settings import CROSSREF_SCHEMA_NAMESPACE
 from tasks.xml import get_doi_batch_id, serialize_xml, setup_depositor
 
@@ -368,15 +368,15 @@ class FinalizeRelationsTest(RelationTaskTestCase):
             '</record_diagnostic>'
             '</doi_batch_diagnostic>'
         )
-        def status_for(doi_batch_id, data_type='result'):
+        def status_for(doi_batch_id):
             if doi_batch_id == 'initial-batch':
-                return mock.Mock(status_code=200, text=first_result)
+                return mock.Mock(status_code=200, content=first_result)
             return mock.Mock(
                 status_code=200,
-                text='<doi_batch_diagnostic status="unknown_submission"/>')
+                content='<doi_batch_diagnostic status="unknown_submission"/>')
 
         status = mock.patch.object(
-            celery.crossref_client, 'request_doi_status_by_batch_id',
+            celery.crossref_client, 'request_doi_status',
             side_effect=status_for)
         status.start()
         self.addCleanup(status.stop)
@@ -441,31 +441,142 @@ class FinalizeRelationsTest(RelationTaskTestCase):
         self.chain.assert_not_called()
 
 
-class RequestDoiStatusHelpersTest(RelationTaskTestCase):
+class RegisterDoiTest(RelationTaskTestCase):
 
-    def test_batch_feedback_requires_every_record_success(self):
-        xml_doc = etree.fromstring(
+    def test_sends_the_batch_id_of_the_deposit(self):
+        add_deposit(
+            'scl_S1', '10.1590/original', '<doi_batch/>',
+            doi_batch_id='batch-1')
+
+        with mock.patch.object(
+                celery.crossref_client, 'register_doi') as register_doi:
+            register_doi.return_value = mock.Mock(
+                status_code=200, text='SUCCESS')
+            celery.register_doi('scl_S1')
+
+        register_doi.assert_called_once_with('batch-1', '<doi_batch/>')
+
+
+class RequestDoiStatusTest(RelationTaskTestCase):
+
+    def setUp(self):
+        super(RequestDoiStatusTest, self).setUp()
+        http_get = mock.patch('crossref.client.requests.get')
+        self.http_get = http_get.start()
+        self.addCleanup(http_get.stop)
+        finalize = mock.patch.object(celery.finalize_relations, 'apply_async')
+        self.finalize = finalize.start()
+        self.addCleanup(finalize.stop)
+        add_deposit(
+            'scl_S1', '10.1590/original', doi_xml('10.1590/original'),
+            doi_batch_id='batch-1')
+
+    def _answer(self, content, status_code=200):
+        self.http_get.return_value = mock.Mock(
+            status_code=status_code, content=content.encode('utf-8'))
+
+    def _last_event(self):
+        with transactional_session() as session:
+            event = session.query(LogEvent).order_by(LogEvent.id.desc()).first()
+            session.expunge(event)
+            return event
+
+    def _expenses_count(self):
+        with transactional_session() as session:
+            return session.query(Expenses).count()
+
+    def _assert_waiting(self, event_status, body):
+        self.assertEqual('waiting', get_deposit('scl_S1').feedback_status)
+        event = self._last_event()
+        self.assertEqual(event_status, event.status)
+        self.assertEqual(body, event.body)
+        self.finalize.assert_not_called()
+
+    def test_orcid_failure_is_saved_with_its_messages(self):
+        self._answer(load_fixture('diagnostic_invalid_orcid.xml'))
+
+        celery.request_doi_status('scl_S1')
+
+        self.assertEqual(
+            'batch-1.xml', self.http_get.call_args[1]['params']['file_name'])
+        deposit = get_deposit('scl_S1')
+        self.assertEqual('failure', deposit.feedback_status)
+        self.assertIn('has invalid checksum', deposit.feedback_xml)
+        self.assertIn('has invalid checksum', self._last_event().body)
+        self.finalize.assert_not_called()
+
+    def test_one_failed_record_fails_the_batch(self):
+        self._answer(
             '<doi_batch_diagnostic status="completed">'
             '<record_diagnostic status="Success"><doi>10.1590/a</doi>'
             '<msg>Successfully added</msg></record_diagnostic>'
             '<record_diagnostic status="Failure"><doi>10.1590/b</doi>'
-            '<msg>Relation target not found</msg></record_diagnostic>'
-            '</doi_batch_diagnostic>').getroottree()
+            '<msg>Relation target DOI does not exist</msg></record_diagnostic>'
+            '</doi_batch_diagnostic>')
 
-        status, body = batch_feedback(xml_doc)
+        celery.request_doi_status('scl_S1')
 
-        self.assertEqual('failure', status)
+        self.assertEqual('failure', get_deposit('scl_S1').feedback_status)
         self.assertEqual(
             '10.1590/a: Successfully added\n'
-            '10.1590/b: Relation target not found',
-            body)
+            '10.1590/b: Relation target DOI does not exist',
+            self._last_event().body)
+        self.assertEqual(0, self._expenses_count())
+        self.finalize.assert_not_called()
 
-    def test_batch_feedback_without_records_is_unknown(self):
-        xml_doc = etree.fromstring(
-            '<doi_batch_diagnostic status="completed"/>').getroottree()
-        status, body = batch_feedback(xml_doc)
-        self.assertEqual('unknow', status)
-        self.assertEqual('', body)
+    def test_success_registers_expenses_and_finalizes_relations(self):
+        self._answer(
+            '<doi_batch_diagnostic status="completed">'
+            '<record_diagnostic status="Success"><doi>10.1590/original</doi>'
+            '<msg>Successfully added</msg></record_diagnostic>'
+            '</doi_batch_diagnostic>')
+
+        celery.request_doi_status('scl_S1')
+
+        self.assertEqual('success', get_deposit('scl_S1').feedback_status)
+        self.assertEqual(1, self._expenses_count())
+        self.finalize.assert_called_once_with(
+            args=['scl_S1'], queue='dispatcher')
+
+    def test_unprocessed_submission_waits_and_retries(self):
+        self._answer('<doi_batch_diagnostic status="unknown_submission"/>')
+
+        with self.assertRaises(celery.UnkownSubmission):
+            celery.request_doi_status('scl_S1')
+
+        self._assert_waiting('info', 'unknown_submission')
+
+    def test_plain_text_http_error_waits_and_retries(self):
+        self._answer('Unauthorized', status_code=401)
+
+        with self.assertRaises(celery.RequestError):
+            celery.request_doi_status('scl_S1')
+
+        self._assert_waiting('error', 'HTTP status code 401')
+
+    def test_network_failure_does_not_expose_the_password(self):
+        self.http_get.side_effect = requests.ConnectionError(
+            'Max retries exceeded with url: /servlet?usr=user&pwd=secret')
+
+        with self.assertLogs(celery.logger, 'ERROR') as logs:
+            with self.assertRaises(celery.ComunicationError) as raised:
+                celery.request_doi_status('scl_S1')
+
+        self._assert_waiting('error', 'ConnectionError')
+        self.assertNotIn('secret', str(raised.exception))
+        self.assertNotIn('secret', ''.join(logs.output))
+
+    def test_completed_batch_without_records_ends_as_error(self):
+        self._answer('<doi_batch_diagnostic status="completed"/>')
+
+        result = celery.request_doi_status.apply(args=['scl_S1'])
+
+        self.assertIsInstance(result.result, ValueError)
+        self.assertEqual('error', get_deposit('scl_S1').feedback_status)
+        self.finalize.assert_not_called()
+
+
+class RegisterExpensesTest(RelationTaskTestCase):
 
     def test_register_expenses_is_idempotent(self):
         add_deposit(
